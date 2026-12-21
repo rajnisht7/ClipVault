@@ -41,5 +41,5 @@ modules:
     sources:
       - type: git
         url: https://github.com/rajnisht7/ClipVault.git
-        tag: v1.3.7
-        commit: f3befe9b1b7bfcf85bf8cfb0961bf067567c42fc
+        tag: v1.4.1
+        commit: cdd66a4e6e48871350e301c58decd907b678a988

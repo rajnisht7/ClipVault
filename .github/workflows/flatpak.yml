@@ -32,6 +32,7 @@ jobs:
           bundle: ClipVault.flatpak
           manifest-path: flatpak/ci.yml
           cache-key: flatpak-builder-${{ github.sha }}
+          mirror-screenshots-url: https://dl.flathub.org/media
 
       - name: Install the Flathub linter
         run: |
@@ -58,4 +59,11 @@ jobs:
           bundle: ClipVault-pinned.flatpak
           manifest-path: flatpak/io.github.rajnisht7.ClipVault.yml
           cache-key: flatpak-builder-pinned-${{ github.sha }}
+          mirror-screenshots-url: https://dl.flathub.org/media
           upload-artifact: false
+
+      - name: Lint the build
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions repo repo
