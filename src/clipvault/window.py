@@ -100,8 +100,7 @@ class ClipVaultWindow(Adw.ApplicationWindow):
             clips = get_clips(limit=1)
             if clips:
                 self._prepend_row(clips[0])
-        if kind == "text":
-            self.sync_server.broadcast_from_pc(value)
+        self.sync_server.broadcast_from_pc(kind, value)
 
     def _on_phone_clip(self):
         """

@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 from http import HTTPStatus
@@ -13,12 +14,14 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-from clipvault.database import add_clip, get_clips, get_storage_dir
+from clipvault.clipboard import save_image
+from clipvault.database import IMAGE_DIR, add_clip, get_clips, get_storage_dir
 from clipvault.network import lan_addresses
 from clipvault.phone_ui import PHONE_HTML
 
 PORTS = range(8765, 8781)
-MAX_MESSAGE = 1 << 20
+MAX_MESSAGE = 32 << 20
+IMAGE_NAME = re.compile(r"[0-9a-f]{32}\.png")
 
 
 def load_token():
@@ -107,6 +110,8 @@ class SyncServer:
             return connection.respond(HTTPStatus.FORBIDDEN, "Scan the QR code in ClipVault to connect.\n")
         if route == "/ws":
             return None
+        if route.startswith("/img/"):
+            return self._image_response(connection, route[len("/img/"):])
         if route == "/":
             body = PHONE_HTML.encode()
             headers = Headers([
@@ -119,12 +124,33 @@ class SyncServer:
             return Response(HTTPStatus.OK, "OK", headers, body)
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
 
+    @staticmethod
+    def _image_response(connection, name):
+        path = os.path.join(IMAGE_DIR, name)
+        if not IMAGE_NAME.fullmatch(name) or not os.path.isfile(path):
+            return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
+        with open(path, "rb") as f:
+            body = f.read()
+        headers = Headers([
+            ("Content-Type", "image/png"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "private, max-age=86400"),
+            ("X-Content-Type-Options", "nosniff"),
+        ])
+        return Response(HTTPStatus.OK, "OK", headers, body)
+
     async def _handler(self, websocket):
         self.clients.add(websocket)
         self._notify()
         try:
             await websocket.send(json.dumps({"action": "history", "clips": self._history()}))
             async for message in websocket:
+                if isinstance(message, bytes):
+                    path = await asyncio.to_thread(save_image, message)
+                    if path:
+                        GLib.idle_add(self._accept_image, path)
+                        await self._broadcast(self._image_message(path))
+                    continue
                 content = self._parse(message)
                 if content is None:
                     continue
@@ -151,20 +177,33 @@ class SyncServer:
 
     @staticmethod
     def _history():
-        return [
-            {"type": "text", "content": c[2], "preview": c[4], "timestamp": c[5]}
-            for c in get_clips(limit=30)
-            if c[1] == "text" and c[2]
-        ]
+        items = []
+        for c in get_clips(limit=30):
+            if c[1] == "text" and c[2]:
+                items.append({"type": "text", "content": c[2], "preview": c[4], "timestamp": c[5]})
+            elif c[1] == "image" and c[3] and os.path.isfile(c[3]):
+                items.append({"type": "image", "image": os.path.basename(c[3]), "timestamp": c[5]})
+        return items
 
     @staticmethod
     def _clip_message(content):
-        return json.dumps({"action": "clip", "content": content, "preview": content[:80]})
+        return json.dumps({"action": "clip", "type": "text", "content": content, "preview": content[:80]})
+
+    @staticmethod
+    def _image_message(path):
+        return json.dumps({"action": "clip", "type": "image", "image": os.path.basename(path)})
 
     def _accept(self, content):
         add_clip("text", content=content, preview=content[:80])
         if self._monitor:
             self._monitor.set_text(content)
+        self.on_new_clip()
+        return False
+
+    def _accept_image(self, path):
+        add_clip("image", image_path=path, preview="Image")
+        if self._monitor:
+            self._monitor.set_image(path)
         self.on_new_clip()
         return False
 
@@ -182,6 +221,7 @@ class SyncServer:
             except Exception:
                 self.clients.discard(client)
 
-    def broadcast_from_pc(self, content):
+    def broadcast_from_pc(self, kind, value):
         if self.loop and self.clients:
-            asyncio.run_coroutine_threadsafe(self._broadcast(self._clip_message(content)), self.loop)
+            message = self._clip_message(value) if kind == "text" else self._image_message(value)
+            asyncio.run_coroutine_threadsafe(self._broadcast(message), self.loop)

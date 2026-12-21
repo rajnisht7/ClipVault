@@ -29,6 +29,10 @@ PHONE_HTML = """<!DOCTYPE html>
     cursor:pointer;white-space:nowrap;min-width:64px;transition:background .15s
   }
   #sendBtn:active{background:#5c63dd}
+  #imgBtn{background:#0f3460;color:#ddd;border:1.5px solid #3a3a6a;border-radius:10px;padding:0 12px;height:70px;font-size:.85rem;cursor:pointer;white-space:nowrap}
+  #imgBtn:active{background:#7c83fd;color:#fff}
+  .cimg{display:block;max-width:100%;max-height:220px;border-radius:8px;background:#0f3460}
+  a.ibtn{text-decoration:none;text-align:center}
 
   .search-bar{padding:10px 16px;background:#1a1a2e}
   .search-bar input{width:100%;background:#16213e;border:1px solid #3a3a6a;border-radius:10px;color:#fff;padding:9px 14px;font-size:.95rem;outline:none}
@@ -61,6 +65,8 @@ PHONE_HTML = """<!DOCTYPE html>
 <div id="sendBox">
   <textarea id="input" placeholder="Type here, or paste (long-press → Paste) to send to PC…"></textarea>
   <button id="sendBtn" onclick="sendInput()">Send</button>
+  <button id="imgBtn" onclick="document.getElementById('imgPick').click()">Image</button>
+  <input type="file" id="imgPick" accept="image/*" hidden onchange="sendImage(this)"/>
 </div>
 
 <div class="search-bar">
@@ -72,7 +78,7 @@ PHONE_HTML = """<!DOCTYPE html>
 
 <script>
 const TOKEN = new URLSearchParams(location.search).get('t') || '';
-let ws, clips = [];
+let ws, clips = [], shown = [];
 
 // ── WebSocket ─────────────────────────────────────────────────────────────────
 function connect(){
@@ -86,6 +92,10 @@ function connect(){
       // FIX Issue 2: Replace entire list from server — don't locally add again
       clips = msg.clips || [];
       render(clips);
+    } else if(msg.action === 'clip' && msg.type === 'image'){
+      clips = clips.filter(c => c.image !== msg.image);
+      clips.unshift({type: 'image', image: msg.image, timestamp: new Date().toLocaleTimeString()});
+      render(clips, true);
     } else if(msg.action === 'clip'){
       // FIX Issue 2: This is a clip from PC or another phone — add once
       clips.unshift({content: msg.content, preview: msg.preview, timestamp: new Date().toLocaleTimeString()});
@@ -128,16 +138,39 @@ document.getElementById('input').addEventListener('keydown', e => {
 // ── Render ────────────────────────────────────────────────────────────────────
 function filter(){
   const q = document.getElementById('srch').value.toLowerCase();
-  render(q ? clips.filter(c => c.content?.toLowerCase().includes(q)) : clips);
+  render(q ? clips.filter(c => c.type !== 'image' && c.content?.toLowerCase().includes(q)) : clips);
+}
+
+function imgUrl(name){
+  return `/img/${encodeURIComponent(name)}?t=${encodeURIComponent(TOKEN)}`;
+}
+
+function sendImage(input){
+  const file = input.files[0];
+  input.value = '';
+  if(!file) return;
+  if(!ws || ws.readyState !== WebSocket.OPEN){ toast('Not connected'); return; }
+  if(file.size > 30 * 1024 * 1024){ toast('Image is too large'); return; }
+  file.arrayBuffer().then(buf => { ws.send(buf); toast('Sending image…'); });
 }
 
 function render(list, hi = false){
+  shown = list;
   const el = document.getElementById('clipList');
   if(!list.length){
     el.innerHTML = '<div class="empty"><p>No clips yet</p></div>';
     return;
   }
-  el.innerHTML = list.map((c, i) => `
+  el.innerHTML = list.map((c, i) => c.type === 'image' ? `
+    <div class="card ${hi && i===0 ? 'new' : ''}">
+      <div style="flex:1;min-width:0">
+        <img class="cimg" src="${imgUrl(c.image)}" alt="Image from PC"/>
+        <div class="cmeta">${esc(c.timestamp || '')}</div>
+      </div>
+      <div class="cbtns">
+        <a class="ibtn" href="${imgUrl(c.image)}" download="clipvault-${esc(c.image)}" title="Save to phone">Save</a>
+      </div>
+    </div>` : `
     <div class="card ${hi && i===0 ? 'new' : ''}">
       <div style="flex:1;min-width:0">
         <div class="ctext">${esc(c.content || c.preview || '')}</div>
@@ -150,25 +183,31 @@ function render(list, hi = false){
     </div>`).join('');
 }
 
+function legacyCopy(t){
+  const a = document.createElement('textarea');
+  a.value = t; a.setAttribute('readonly', ''); a.style.position = 'fixed'; a.style.opacity = '0';
+  document.body.appendChild(a);
+  a.select(); a.setSelectionRange(0, t.length);
+  const ok = document.execCommand('copy');
+  document.body.removeChild(a);
+  toast(ok ? 'Copied!' : 'Copy failed');
+}
+
 function copyItem(i){
-  const t = clips[i]?.content;
+  const t = shown[i]?.content;
   if(!t) return;
-  navigator.clipboard.writeText(t)
-    .then(() => toast('Copied!'))
-    .catch(() => {
-      const a = document.createElement('textarea');
-      a.value = t; document.body.appendChild(a);
-      a.select(); document.execCommand('copy');
-      document.body.removeChild(a); toast('Copied!');
-    });
+  if(navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(t).then(() => toast('Copied!')).catch(() => legacyCopy(t));
+  } else {
+    legacyCopy(t);
+  }
 }
 
 function sendItem(i){
-  const t = clips[i]?.content;
+  const item = shown[i], t = item?.content;
   if(!t || !ws || ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({action: 'clip', content: t}));
-  // Move to top visually
-  clips.splice(i, 1);
+  clips.splice(clips.indexOf(item), 1);
   clips.unshift({content: t, preview: t.slice(0,80), timestamp: new Date().toLocaleTimeString()});
   render(clips, true);
   toast('✅ Sent to PC!');
