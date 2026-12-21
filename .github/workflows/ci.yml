@@ -36,26 +36,3 @@ jobs:
       - name: GUI tests (Weston, focus-only capture)
         run: PYTHON=$PWD/.venv/bin/python tests/run_gui.sh weston
 
-  flatpak:
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
-      options: --privileged
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build from this commit
-        run: |
-          python3 - <<'PY'
-          import re
-          src = "flatpak/io.github.rajnisht7.ClipVault.yml"
-          text = open(src).read()
-          text = re.sub(r"      - type: git\n(        .*\n)+", "      - type: dir\n        path: ..\n", text)
-          open("flatpak/ci.yml", "w").write(text)
-          PY
-
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          bundle: ClipVault.flatpak
-          manifest-path: flatpak/ci.yml
-          cache-key: flatpak-builder-${{ github.sha }}

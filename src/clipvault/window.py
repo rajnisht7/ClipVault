@@ -1,11 +1,21 @@
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gtk, Adw, GLib, GdkPixbuf
+import os
+from gi.repository import Gtk, Adw, GLib
 from clipvault.database import get_clips, toggle_pin, delete_clip, clear_all
-from clipvault.clipboard import ClipboardMonitor
+from clipvault.clipboard import ClipboardMonitor, thumbnail_path
 from clipvault.sync_server import SyncServer
-from datetime import datetime
+
+
+def icon_button(icon, label, callback, *args):
+    button = Gtk.Button()
+    button.set_icon_name(icon)
+    button.set_tooltip_text(label)
+    button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    button.add_css_class("flat")
+    button.connect("clicked", callback, *args)
+    return button
 
 
 class ClipVaultWindow(Adw.ApplicationWindow):
@@ -17,7 +27,7 @@ class ClipVaultWindow(Adw.ApplicationWindow):
         self.monitor = ClipboardMonitor(on_new_clip=self._on_pc_clip)
         self.monitor.on_mode_change = self._update_banner
 
-        self.sync_server = SyncServer(on_new_clip=self._on_phone_clip)
+        self.sync_server = SyncServer(on_new_clip=self._show_new_clip)
         self.sync_server.set_clipboard_monitor(self.monitor)
         self.sync_server.add_listener(self._on_connection_change)
 
@@ -26,19 +36,13 @@ class ClipVaultWindow(Adw.ApplicationWindow):
         self.set_content(toolbar_view)
 
         header = Adw.HeaderBar()
-        header.set_centering_policy(Adw.CenteringPolicy.STRICT)
 
         self.window_title = Adw.WindowTitle()
         self.window_title.set_title("ClipVault")
         self.window_title.set_subtitle("Clipboard History")
         header.set_title_widget(self.window_title)
 
-        phone_btn = Gtk.Button()
-        phone_btn.set_icon_name("phone-symbolic")
-        phone_btn.set_tooltip_text("Connect Phone")
-        phone_btn.add_css_class("flat")
-        phone_btn.connect("clicked", self._on_phone_connect)
-        header.pack_start(phone_btn)
+        header.pack_start(icon_button("phone-symbolic", "Connect Phone", self._on_phone_connect))
 
         clear_btn = Gtk.Button(label="Clear")
         clear_btn.add_css_class("destructive-action")
@@ -94,19 +98,10 @@ class ClipVaultWindow(Adw.ApplicationWindow):
     # ── Clipboard events ─────────────────────────────────────────────────────
 
     def _on_pc_clip(self, kind, value):
-        if self.search_entry.get_text():
-            self._full_rebuild()
-        else:
-            clips = get_clips(limit=1)
-            if clips:
-                self._prepend_row(clips[0])
+        self._show_new_clip()
         self.sync_server.broadcast_from_pc(kind, value)
 
-    def _on_phone_clip(self):
-        """
-        Called by SyncServer (via GLib.idle_add) when phone sends a clip.
-        Prepend the latest clip from DB.
-        """
+    def _show_new_clip(self):
         if self.search_entry.get_text():
             self._full_rebuild()
         else:
@@ -170,10 +165,13 @@ class ClipVaultWindow(Adw.ApplicationWindow):
             row.add_css_class("accent")
 
         if clip_type == 'image' and image_path:
-            try:
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(image_path, 48, 48, True)
-                row.add_prefix(Gtk.Image.new_from_pixbuf(pixbuf))
-            except Exception:
+            thumb = thumbnail_path(image_path)
+            source = thumb if os.path.exists(thumb) else image_path
+            if os.path.exists(source):
+                image = Gtk.Image.new_from_file(source)
+                image.set_pixel_size(48)
+                row.add_prefix(image)
+            else:
                 row.add_prefix(Gtk.Image.new_from_icon_name("image-x-generic"))
         else:
             row.add_prefix(Gtk.Image.new_from_icon_name("edit-paste-symbolic"))
@@ -181,28 +179,15 @@ class ClipVaultWindow(Adw.ApplicationWindow):
         btn_box = Gtk.Box(spacing=4)
         btn_box.set_valign(Gtk.Align.CENTER)
 
-        copy_btn = Gtk.Button()
-        copy_btn.set_icon_name("edit-copy-symbolic")
-        copy_btn.set_tooltip_text("Copy")
-        copy_btn.add_css_class("flat")
-        copy_btn.connect("clicked", self._on_copy, content, image_path, clip_type)
-        btn_box.append(copy_btn)
+        btn_box.append(icon_button("edit-copy-symbolic", "Copy", self._on_copy, content, image_path, clip_type))
 
-        pin_btn = Gtk.Button()
-        pin_btn.set_icon_name("view-pin-symbolic")
-        pin_btn.set_tooltip_text("Unpin" if pinned else "Pin")
-        pin_btn.add_css_class("flat")
+        pin_btn = icon_button("view-pin-symbolic", "Unpin" if pinned else "Pin", self._on_pin, clip_id)
         if pinned:
             pin_btn.add_css_class("accent")
-        pin_btn.connect("clicked", self._on_pin, clip_id)
         btn_box.append(pin_btn)
 
-        del_btn = Gtk.Button()
-        del_btn.set_icon_name("edit-delete-symbolic")
-        del_btn.set_tooltip_text("Delete")
-        del_btn.add_css_class("flat")
+        del_btn = icon_button("edit-delete-symbolic", "Delete", self._on_delete, clip_id)
         del_btn.add_css_class("destructive-action")
-        del_btn.connect("clicked", self._on_delete, clip_id)
         btn_box.append(del_btn)
 
         row.add_suffix(btn_box)
@@ -226,7 +211,7 @@ class ClipVaultWindow(Adw.ApplicationWindow):
 
     def _on_connection_change(self, count):
         if count > 0:
-            self.window_title.set_subtitle(f"📱 {count} phone connected")
+            self.window_title.set_subtitle(f"📱 {count} phone{'s' if count > 1 else ''} connected")
         else:
             self.window_title.set_subtitle("Clipboard History")
         return False

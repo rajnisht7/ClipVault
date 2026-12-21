@@ -91,15 +91,15 @@ function connect(){
     if(msg.action === 'history'){
       // FIX Issue 2: Replace entire list from server — don't locally add again
       clips = msg.clips || [];
-      render(clips);
+      filter();
     } else if(msg.action === 'clip' && msg.type === 'image'){
       clips = clips.filter(c => c.image !== msg.image);
       clips.unshift({type: 'image', image: msg.image, timestamp: new Date().toLocaleTimeString()});
-      render(clips, true);
+      filter(true);
     } else if(msg.action === 'clip'){
       // FIX Issue 2: This is a clip from PC or another phone — add once
       clips.unshift({content: msg.content, preview: msg.preview, timestamp: new Date().toLocaleTimeString()});
-      render(clips, true);
+      filter(true);
     }
   };
 }
@@ -120,25 +120,25 @@ function sendInput(){
   // Server will NOT echo back to sender, so we add it once manually:
   ws.send(JSON.stringify({action: 'clip', content: text}));
   clips.unshift({content: text, preview: text.slice(0,80), timestamp: new Date().toLocaleTimeString()});
-  render(clips, true);
+  filter(true);
 
   ta.value = '';
   ta.style.height = '70px';
   toast('✅ Sent to PC!');
 }
 
-// Ctrl+Enter or Enter (if no shift) to send
+// Ctrl+Enter to send; Enter adds a new line
 document.getElementById('input').addEventListener('keydown', e => {
-  if(e.key === 'Enter' && !e.shiftKey){
+  if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){
     e.preventDefault();
     sendInput();
   }
 });
 
 // ── Render ────────────────────────────────────────────────────────────────────
-function filter(){
+function filter(hi = false){
   const q = document.getElementById('srch').value.toLowerCase();
-  render(q ? clips.filter(c => c.type !== 'image' && c.content?.toLowerCase().includes(q)) : clips);
+  render(q ? clips.filter(c => c.type !== 'image' && c.content?.toLowerCase().includes(q)) : clips, hi);
 }
 
 function imgUrl(name){
@@ -209,7 +209,7 @@ function sendItem(i){
   ws.send(JSON.stringify({action: 'clip', content: t}));
   clips.splice(clips.indexOf(item), 1);
   clips.unshift({content: t, preview: t.slice(0,80), timestamp: new Date().toLocaleTimeString()});
-  render(clips, true);
+  filter(true);
   toast('✅ Sent to PC!');
 }
 

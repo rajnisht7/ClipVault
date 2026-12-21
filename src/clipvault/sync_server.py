@@ -9,7 +9,7 @@ from http import HTTPStatus
 from urllib.parse import parse_qs, urlsplit
 
 from gi.repository import GLib
-from websockets.asyncio.server import serve
+from websockets.asyncio.server import broadcast, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
@@ -49,6 +49,7 @@ class SyncServer:
         self.error = None
         self.clients = set()
         self.loop = None
+        self._thread = None
         self._ready = threading.Event()
         self._listeners = []
         self._monitor = None
@@ -72,9 +73,11 @@ class SyncServer:
         return [f"http://{ip}:{self.port}/?t={self.token}" for ip in lan_addresses()]
 
     def start(self):
-        if self.loop is None:
-            threading.Thread(target=self._run, daemon=True).start()
-            self._ready.wait(5)
+        if self.port is None and not (self._thread and self._thread.is_alive()):
+            self._ready.clear()
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+        self._ready.wait(5)
         return self.port
 
     def _run(self):
@@ -143,19 +146,20 @@ class SyncServer:
         self.clients.add(websocket)
         self._notify()
         try:
-            await websocket.send(json.dumps({"action": "history", "clips": self._history()}))
+            history = await asyncio.to_thread(self._history)
+            await websocket.send(json.dumps({"action": "history", "clips": history}))
             async for message in websocket:
                 if isinstance(message, bytes):
                     path = await asyncio.to_thread(save_image, message)
                     if path:
                         GLib.idle_add(self._accept_image, path)
-                        await self._broadcast(self._image_message(path))
+                        broadcast(self.clients, self._image_message(path))
                     continue
                 content = self._parse(message)
                 if content is None:
                     continue
                 GLib.idle_add(self._accept, content)
-                await self._broadcast(self._clip_message(content), exclude=websocket)
+                broadcast(self.clients - {websocket}, self._clip_message(content))
         except ConnectionClosed:
             pass
         finally:
@@ -212,16 +216,7 @@ class SyncServer:
         for callback in list(self._listeners):
             GLib.idle_add(callback, count)
 
-    async def _broadcast(self, message, exclude=None):
-        for client in list(self.clients):
-            if client is exclude:
-                continue
-            try:
-                await client.send(message)
-            except Exception:
-                self.clients.discard(client)
-
     def broadcast_from_pc(self, kind, value):
         if self.loop and self.clients:
             message = self._clip_message(value) if kind == "text" else self._image_message(value)
-            asyncio.run_coroutine_threadsafe(self._broadcast(message), self.loop)
+            self.loop.call_soon_threadsafe(lambda: broadcast(set(self.clients), message))

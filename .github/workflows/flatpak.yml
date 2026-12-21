@@ -1,0 +1,61 @@
+name: Flatpak
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  this-commit:
+    name: Build this commit
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Point the manifest at this checkout
+        run: |
+          python3 - <<'PY'
+          import re
+          src = "flatpak/io.github.rajnisht7.ClipVault.yml"
+          text = open(src).read()
+          text, n = re.subn(r"(  - name: clipvault\n(?:    .*\n|\n)*?    sources:\n)      - type: git\n(?:        .*\n)+", r"\1      - type: dir\n        path: ..\n", text)
+          assert n == 1, "clipvault source not found in the manifest"
+          open("flatpak/ci.yml", "w").write(text)
+          PY
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: ClipVault.flatpak
+          manifest-path: flatpak/ci.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+
+      - name: Install the Flathub linter
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+
+      - name: Lint the manifest
+        run: flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest flatpak/io.github.rajnisht7.ClipVault.yml
+
+      - name: Lint the build
+        run: flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions repo repo
+
+  pinned-release:
+    name: Build the manifest as Flathub would
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: ClipVault-pinned.flatpak
+          manifest-path: flatpak/io.github.rajnisht7.ClipVault.yml
+          cache-key: flatpak-builder-pinned-${{ github.sha }}
+          upload-artifact: false

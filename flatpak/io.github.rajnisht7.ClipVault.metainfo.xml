@@ -7,7 +7,7 @@
 
   <summary>Clipboard History Manager</summary>
 
-  <developer id="rajnisht7">
+  <developer id="io.github.rajnisht7">
     <name>Rajnish Tiwari</name>
   </developer>
 
@@ -21,11 +21,17 @@
       It allows you to search your clipboard history, pin important clips,
       and supports both text and image entries.
     </p>
+    <p>
+      Pair your phone by scanning a QR code to send text and images between
+      your phone and your computer over your local network.
+    </p>
 
     <ul>
       <li>Instantly search clipboard history</li>
       <li>Supports both text and image clips</li>
       <li>Pin important clips so they are never lost</li>
+      <li>Send text and images to and from your phone on the same Wi-Fi</li>
+      <li>Saves copies in the background on desktops with clipboard data-control</li>
       <li>Clean GTK4 interface</li>
     </ul>
   </description>
@@ -50,14 +56,14 @@
     <screenshot type="default">
       <caption>Main ClipVault interface</caption>
       <image>
-        https://raw.githubusercontent.com/rajnisht7/ClipVault/main/screenshots/image%201.png
+        https://raw.githubusercontent.com/rajnisht7/ClipVault/v1.4.1/screenshots/main.png
       </image>
     </screenshot>
 
     <screenshot>
       <caption>Clipboard history view</caption>
       <image>
-        https://raw.githubusercontent.com/rajnisht7/ClipVault/main/screenshots/image2.png
+        https://raw.githubusercontent.com/rajnisht7/ClipVault/v1.4.1/screenshots/history.png
       </image>
     </screenshot>
 
@@ -65,6 +71,15 @@
 
 
   <releases>
+    <release version="1.4.1" date="2026-12-21">
+      <description>
+        <p>Packaging and runtime update.</p>
+        <ul>
+          <li>Built on the GNOME 51 runtime</li>
+          <li>Background capture now works inside the Flatpak</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-21">
       <description>
         <p>Safer phone sync, images, and background capture.</p>

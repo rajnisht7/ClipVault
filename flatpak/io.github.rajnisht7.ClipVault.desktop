@@ -1,5 +1,7 @@
 [Desktop Entry]
 Name=ClipVault
+Comment=Keep and search your clipboard history, and share it with your phone
+Keywords=clipboard;history;copy;paste;phone;sync;
 Exec=clipvault
 Type=Application
 Icon=io.github.rajnisht7.ClipVault

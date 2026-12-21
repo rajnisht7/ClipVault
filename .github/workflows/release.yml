@@ -8,7 +8,7 @@ jobs:
   bundle:
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +19,8 @@ jobs:
           import re
           src = "flatpak/io.github.rajnisht7.ClipVault.yml"
           text = open(src).read()
-          text = re.sub(r"      - type: git\n(        .*\n)+", "      - type: dir\n        path: ..\n", text)
+          text, n = re.subn(r"(  - name: clipvault\n(?:    .*\n|\n)*?    sources:\n)      - type: git\n(?:        .*\n)+", r"\1      - type: dir\n        path: ..\n", text)
+          assert n == 1, "clipvault source not found in the manifest"
           open("flatpak/ci.yml", "w").write(text)
           PY
 

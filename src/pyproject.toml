@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clipvault"
+dynamic = ["version"]
+description = "A modern clipboard history manager for Linux with phone sync"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Rajnish Tiwari" }]
+requires-python = ">=3.10"
+dependencies = [
+    "websockets>=13.0",
+    "qrcode[pil]>=7.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/rajnisht7/ClipVault"
+Issues = "https://github.com/rajnisht7/ClipVault/issues"
+
+[project.gui-scripts]
+clipvault = "clipvault.main:main"
+
+[tool.setuptools]
+packages = ["clipvault"]
+
+[tool.setuptools.dynamic]
+version = { attr = "clipvault.__version__" }

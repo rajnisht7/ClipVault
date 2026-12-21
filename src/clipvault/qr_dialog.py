@@ -1,9 +1,8 @@
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gtk, Adw, GdkPixbuf, GLib
-import tempfile
-import os
+from gi.repository import Gtk, Adw, Gdk, GLib
+import io
 
 
 class QRDialog(Adw.Dialog):
@@ -25,7 +24,9 @@ class QRDialog(Adw.Dialog):
         title.add_css_class("title-2")
         box.append(title)
 
-        sub = Gtk.Label(label="Open your phone camera and\nscan the QR code")
+        offline = urls[0].startswith("http://127.0.0.1:")
+        sub = Gtk.Label(label="Connect this PC to Wi-Fi first,\nthen open this window again" if offline
+                        else "Open your phone camera and\nscan the QR code")
         sub.set_justify(Gtk.Justification.CENTER)
         sub.add_css_class("dim-label")
         box.append(sub)
@@ -108,27 +109,23 @@ class QRDialog(Adw.Dialog):
     def _generate_qr_widget(self, url):
         try:
             import qrcode
-            qr = qrcode.QRCode(box_size=6, border=2)
+            qr = qrcode.QRCode(border=2)
             qr.add_data(url)
             qr.make(fit=True)
-            img = qr.make_image(fill_color="black", back_color="white")
-
-            tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-            img.save(tmp.name)
-            tmp.close()
-
-            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(tmp.name, 240, 240, True)
-            os.unlink(tmp.name)
-
-            picture = Gtk.Picture.new_for_pixbuf(pixbuf)
-            picture.set_size_request(240, 240)
-            picture.set_halign(Gtk.Align.CENTER)
-            return picture
-        except Exception as e:
-            label = Gtk.Label(label=f"QR unavailable\nInstall: pip install qrcode[pil]\n\n{e}")
+            qr.box_size = max(3, 240 // (qr.modules_count + 2 * qr.border))
+            buffer = io.BytesIO()
+            qr.make_image(fill_color="black", back_color="white").save(buffer, format="PNG")
+            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(buffer.getvalue()))
+        except (ImportError, OSError, ValueError, GLib.Error) as e:
+            label = Gtk.Label(label=f"QR code unavailable\n\n{e}")
             label.add_css_class("dim-label")
             label.set_justify(Gtk.Justification.CENTER)
             return label
+        picture = Gtk.Picture.new_for_paintable(texture)
+        picture.set_can_shrink(False)
+        picture.set_halign(Gtk.Align.CENTER)
+        picture.update_property([Gtk.AccessibleProperty.LABEL], ["QR code to connect your phone"])
+        return picture
 
     def _on_copy_url(self, btn, url):
         display = self.get_display()

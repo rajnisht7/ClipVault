@@ -4,8 +4,8 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
-import time
 
 import gi
 gi.require_version("Gdk", "4.0")
@@ -17,11 +17,22 @@ SECRET_HINT = "x-kde-passwordManagerHint"
 TEXT_MIMES = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING")
 
 
+PR_SET_PDEATHSIG = 1
+THUMB_SIZE = 96
+
+try:
+    _prctl = ctypes.CDLL(None, use_errno=True).prctl
+except (OSError, AttributeError):
+    _prctl = None
+
+
 def stop_with_parent():
-    try:
-        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
-    except (OSError, AttributeError):
-        pass
+    if _prctl:
+        _prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+
+
+def thumbnail_path(path):
+    return os.path.join(os.path.dirname(path), "thumbs", os.path.basename(path))
 
 
 def decode_image(data):
@@ -47,20 +58,39 @@ def image_key(pixbuf):
     return digest.hexdigest()[:32]
 
 
+def _write_atomic(path, write):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".part")
+    os.close(fd)
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def save_image(data):
     pixbuf = decode_image(data)
     if pixbuf is None:
         return None
-    os.makedirs(IMAGE_DIR, exist_ok=True)
     path = os.path.join(IMAGE_DIR, image_key(pixbuf) + ".png")
+    thumb = thumbnail_path(path)
+    os.makedirs(os.path.dirname(thumb), exist_ok=True)
     if not os.path.exists(path):
-        tmp = path + ".part"
         if data.startswith(b"\x89PNG"):
-            with open(tmp, "wb") as f:
-                f.write(data)
+            def write(tmp):
+                with open(tmp, "wb") as f:
+                    f.write(data)
         else:
-            pixbuf.savev(tmp, "png", [], [])
-        os.replace(tmp, path)
+            def write(tmp):
+                pixbuf.savev(tmp, "png", [], [])
+        _write_atomic(path, write)
+    if not os.path.exists(thumb):
+        scale = THUMB_SIZE / max(pixbuf.get_width(), pixbuf.get_height())
+        small = pixbuf if scale >= 1 else pixbuf.scale_simple(
+            max(1, round(pixbuf.get_width() * scale)), max(1, round(pixbuf.get_height() * scale)),
+            GdkPixbuf.InterpType.BILINEAR)
+        _write_atomic(thumb, lambda tmp: small.savev(tmp, "png", [], []))
     return path
 
 
@@ -107,11 +137,17 @@ class ClipboardMonitor:
     def remember(self, kind, value):
         self.last = (kind, value)
 
+    def _wl_copy_from(self, args, **kwargs):
+        if not (self._watcher and self._wl_copy):
+            return False
+        try:
+            return subprocess.run([self._wl_copy, *args], timeout=5, **kwargs).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
     def set_text(self, text):
         self.remember("text", text)
-        if self._watcher and self._wl_copy:
-            subprocess.run([self._wl_copy], input=text.encode(), timeout=5)
-        else:
+        if not self._wl_copy_from([], input=text.encode()):
             self.clipboard.set(text)
 
     def set_image(self, path):
@@ -120,10 +156,9 @@ class ClipboardMonitor:
         except GLib.Error:
             return False
         self.remember("image", path)
-        if self._watcher and self._wl_copy:
-            with open(path, "rb") as f:
-                subprocess.run([self._wl_copy, "--type", "image/png"], stdin=f, timeout=5)
-        else:
+        with open(path, "rb") as f:
+            copied = self._wl_copy_from(["--type", "image/png"], stdin=f)
+        if not copied:
             self.clipboard.set(texture)
         return True
 
@@ -167,9 +202,14 @@ class ClipboardMonitor:
             texture = clipboard.read_texture_finish(result)
         except GLib.Error:
             return
-        path = save_image(texture.save_to_png_bytes().get_data()) if texture else None
+        if texture:
+            png = texture.save_to_png_bytes().get_data()
+            threading.Thread(target=self._save_and_record, args=(png,), daemon=True).start()
+
+    def _save_and_record(self, data):
+        path = save_image(data)
         if path:
-            self._record("image", path)
+            GLib.idle_add(self._record, "image", path)
 
     def _start_watcher(self):
         self._wl_paste = shutil.which("wl-paste")
@@ -189,15 +229,13 @@ class ClipboardMonitor:
         return True
 
     def _watch(self, proc):
-        started = time.monotonic()
         for _ in proc.stdout:
             self._read_with_wl_paste()
         proc.wait()
-        if time.monotonic() - started < 3:
-            GLib.idle_add(self._watcher_failed)
+        GLib.idle_add(self._watcher_failed, proc)
 
-    def _watcher_failed(self):
-        if self._watcher is None:
+    def _watcher_failed(self, proc):
+        if self._watcher is not proc:
             return False
         self._watcher = None
         self.background = False
@@ -225,6 +263,4 @@ class ClipboardMonitor:
             if text:
                 GLib.idle_add(self._record, "text", text)
         else:
-            path = save_image(self._wl("--type", mime, binary=True))
-            if path:
-                GLib.idle_add(self._record, "image", path)
+            self._save_and_record(self._wl("--type", mime, binary=True))
