@@ -1,7 +1,7 @@
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gtk, Adw, Gdk, GLib, GdkPixbuf
+from gi.repository import Gtk, Adw, GLib, GdkPixbuf
 from clipvault.database import get_clips, toggle_pin, delete_clip, clear_all
 from clipvault.clipboard import ClipboardMonitor
 from clipvault.sync_server import SyncServer
@@ -14,15 +14,12 @@ class ClipVaultWindow(Adw.ApplicationWindow):
         self.set_title("ClipVault")
         self.set_default_size(420, 600)
 
-        # on_new_clip now receives (text) — so we can append instead of rebuild
         self.monitor = ClipboardMonitor(on_new_clip=self._on_pc_clip)
+        self.monitor.on_mode_change = self._update_banner
 
-        self.sync_server = SyncServer(
-            on_new_clip=self._on_phone_clip,
-            on_connection_change=self._on_connection_change
-        )
+        self.sync_server = SyncServer(on_new_clip=self._on_phone_clip)
         self.sync_server.set_clipboard_monitor(self.monitor)
-        self.sync_server.start()
+        self.sync_server.add_listener(self._on_connection_change)
 
         # ── Layout ──────────────────────────────────────────────────────────
         toolbar_view = Adw.ToolbarView()
@@ -53,6 +50,12 @@ class ClipVaultWindow(Adw.ApplicationWindow):
         content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         toolbar_view.set_content(content_box)
 
+        self.banner = Adw.Banner()
+        self.banner.set_title("On this desktop, copies are saved only while ClipVault is focused")
+        self.banner.set_button_label("Dismiss")
+        self.banner.connect("button-clicked", lambda b: b.set_revealed(False))
+        content_box.append(self.banner)
+
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.set_placeholder_text("Search clipboard history...")
         self.search_entry.set_hexpand(True)
@@ -82,27 +85,23 @@ class ClipVaultWindow(Adw.ApplicationWindow):
         self._full_rebuild()
 
     def start_monitor(self, display):
-        self.sync_server.set_display(display)
         self.monitor.start(display)
-        self.connect("destroy", lambda _: self.monitor.stop())
+        self._update_banner()
+
+    def _update_banner(self):
+        self.banner.set_revealed(not self.monitor.background)
 
     # ── Clipboard events ─────────────────────────────────────────────────────
 
-    def _on_pc_clip(self, text):
-        """
-        Called by ClipboardMonitor with the new text.
-        Just prepend — no full rebuild needed.
-        """
-        # If user is searching, full rebuild to keep filter consistent
+    def _on_pc_clip(self, kind, value):
         if self.search_entry.get_text():
             self._full_rebuild()
         else:
-            # Get the just-saved clip from DB (has id, timestamp etc.)
             clips = get_clips(limit=1)
             if clips:
                 self._prepend_row(clips[0])
-            # Push to phone
-            self.sync_server.broadcast_from_pc(text)
+        if kind == "text":
+            self.sync_server.broadcast_from_pc(value)
 
     def _on_phone_clip(self):
         """
@@ -213,14 +212,10 @@ class ClipVaultWindow(Adw.ApplicationWindow):
     # ── Actions ──────────────────────────────────────────────────────────────
 
     def _on_copy(self, btn, content, image_path, clip_type):
-        clipboard = self.get_display().get_clipboard()
         if clip_type == 'text' and content:
-            clipboard.set(content)
+            self.monitor.set_text(content)
         elif clip_type == 'image' and image_path:
-            try:
-                clipboard.set(Gdk.Texture.new_from_filename(image_path))
-            except Exception:
-                pass
+            self.monitor.set_image(image_path)
 
     def _on_pin(self, btn, clip_id):
         toggle_pin(clip_id)
@@ -238,23 +233,15 @@ class ClipVaultWindow(Adw.ApplicationWindow):
         return False
 
     def _on_phone_connect(self, btn):
-        try:
-            from clipvault.qr_dialog import QRDialog
-            dialog = QRDialog(
-                self.sync_server.get_phone_url(),
-                self.sync_server.get_url(),
-                self.sync_server
-            )
-            dialog.present(self)
-        except ImportError:
+        if self.sync_server.start() is None:
             dialog = Adw.AlertDialog()
-            dialog.set_heading("Connect Your Phone")
-            dialog.set_body(
-                f"Open this URL on your phone:\n\n{self.sync_server.get_phone_url()}"
-                "\n\n(Install 'qrcode[pil]' for QR code)"
-            )
+            dialog.set_heading("Phone Sync Unavailable")
+            dialog.set_body(f"ClipVault could not open a network port for phone sync.\n\n{self.sync_server.error}")
             dialog.add_response("ok", "OK")
             dialog.present(self)
+            return
+        from clipvault.qr_dialog import QRDialog
+        QRDialog(self.sync_server).present(self)
 
     def _on_clear(self, btn):
         dialog = Adw.AlertDialog()

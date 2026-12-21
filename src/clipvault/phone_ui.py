@@ -71,12 +71,12 @@ PHONE_HTML = """<!DOCTYPE html>
 <div class="toast" id="toast"></div>
 
 <script>
-const WS_PORT = {{WS_PORT}};
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
 let ws, clips = [];
 
 // ── WebSocket ─────────────────────────────────────────────────────────────────
 function connect(){
-  ws = new WebSocket(`ws://${location.hostname}:${WS_PORT}`);
+  ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(TOKEN)}`);
   ws.onopen  = () => setStatus('🟢 Connected','on');
   ws.onclose = () => { setStatus('🔴 Disconnected','off'); setTimeout(connect, 3000); };
   ws.onerror = () => ws.close();

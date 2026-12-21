@@ -1,170 +1,187 @@
 import asyncio
+import hmac
 import json
-import socket
+import os
+import secrets
 import threading
-import websockets
-from clipvault.database import add_clip, get_clips
+from http import HTTPStatus
+from urllib.parse import parse_qs, urlsplit
+
+from gi.repository import GLib
+from websockets.asyncio.server import serve
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Response
+
+from clipvault.database import add_clip, get_clips, get_storage_dir
+from clipvault.network import lan_addresses
+from clipvault.phone_ui import PHONE_HTML
+
+PORTS = range(8765, 8781)
+MAX_MESSAGE = 1 << 20
 
 
-def get_local_ip():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def load_token():
+    path = os.path.join(get_storage_dir(), "sync_token")
     try:
-        s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
-    except Exception:
-        return "127.0.0.1"
-    finally:
-        s.close()
-
-
-def find_free_port(start=8765, end=8780):
-    """Find first free port in range."""
-    for port in range(start, end):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind(("0.0.0.0", port))
-                return port
-            except OSError:
-                continue
-    return start  # fallback
+        with open(path) as f:
+            token = f.read().strip()
+        if len(token) >= 32:
+            return token
+    except FileNotFoundError:
+        pass
+    os.makedirs(get_storage_dir(), exist_ok=True)
+    token = secrets.token_urlsafe(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token)
+    return token
 
 
 class SyncServer:
-    def __init__(self, on_new_clip, on_connection_change=None, port=8765):
+    def __init__(self, on_new_clip):
         self.on_new_clip = on_new_clip
-        self.on_connection_change = on_connection_change
-        self.port = find_free_port(port)  # auto-pick free port
+        self.token = load_token()
+        self.port = None
+        self.error = None
         self.clients = set()
         self.loop = None
-        self.thread = None
-        self._gtk_display = None
-        self._clipboard_monitor = None
-
-    def set_display(self, display):
-        self._gtk_display = display
+        self._ready = threading.Event()
+        self._listeners = []
+        self._monitor = None
 
     def set_clipboard_monitor(self, monitor):
-        self._clipboard_monitor = monitor
+        self._monitor = monitor
 
-    def get_url(self):
-        return f"ws://{get_local_ip()}:{self.port}"
+    def add_listener(self, callback):
+        self._listeners.append(callback)
 
-    def get_phone_url(self):
-        return f"http://{get_local_ip()}:{self.port + 1}"
+    def remove_listener(self, callback):
+        if callback in self._listeners:
+            self._listeners.remove(callback)
 
     def get_connected_count(self):
         return len(self.clients)
 
-    def start(self):
-        self.thread = threading.Thread(target=self._run_loop, daemon=True)
-        self.thread.start()
+    def phone_urls(self):
+        if self.port is None:
+            return []
+        return [f"http://{ip}:{self.port}/?t={self.token}" for ip in lan_addresses()]
 
-    def _run_loop(self):
+    def start(self):
+        if self.loop is None:
+            threading.Thread(target=self._run, daemon=True).start()
+            self._ready.wait(5)
+        return self.port
+
+    def _run(self):
         self.loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
         self.loop.run_until_complete(self._serve())
 
     async def _serve(self):
-        ws_server = websockets.serve(self._handler, "0.0.0.0", self.port)
-        http_task = self._serve_http()
-        await asyncio.gather(ws_server, http_task)
-        await asyncio.Future()
+        for port in PORTS:
+            try:
+                server = await serve(
+                    self._handler, "0.0.0.0", port,
+                    process_request=self._process_request,
+                    max_size=MAX_MESSAGE,
+                )
+            except OSError as e:
+                self.error = e
+                continue
+            self.port = port
+            self.error = None
+            self._ready.set()
+            await server.serve_forever()
+            return
+        self._ready.set()
+
+    def _authorized(self, path):
+        given = parse_qs(urlsplit(path).query).get("t", [""])[0]
+        return hmac.compare_digest(given.encode(), self.token.encode())
+
+    def _process_request(self, connection, request):
+        route = urlsplit(request.path).path
+        if not self._authorized(request.path):
+            return connection.respond(HTTPStatus.FORBIDDEN, "Scan the QR code in ClipVault to connect.\n")
+        if route == "/ws":
+            return None
+        if route == "/":
+            body = PHONE_HTML.encode()
+            headers = Headers([
+                ("Content-Type", "text/html; charset=utf-8"),
+                ("Content-Length", str(len(body))),
+                ("Cache-Control", "no-store"),
+                ("Referrer-Policy", "no-referrer"),
+                ("X-Content-Type-Options", "nosniff"),
+            ])
+            return Response(HTTPStatus.OK, "OK", headers, body)
+        return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
 
     async def _handler(self, websocket):
         self.clients.add(websocket)
-        self._notify_connection_change()
+        self._notify()
         try:
-            clips = get_clips(limit=30)
-            recent = [
-                {"type": "text", "content": c[2], "preview": c[4], "timestamp": c[5]}
-                for c in clips if c[1] == 'text' and c[2]
-            ]
-            await websocket.send(json.dumps({"action": "history", "clips": recent}))
-
+            await websocket.send(json.dumps({"action": "history", "clips": self._history()}))
             async for message in websocket:
-                try:
-                    data = json.loads(message)
-                    if data.get("action") == "clip" and data.get("content"):
-                        content = data["content"]
-                        add_clip('text', content=content, preview=content[:80])
-                        self._update_monitor_last_text(content)
-                        self._set_gtk_clipboard(content)
-                        from gi.repository import GLib
-                        GLib.idle_add(self._safe_refresh)
-                        await self._broadcast(
-                            json.dumps({"action": "clip", "content": content, "preview": content[:80]}),
-                            exclude=websocket
-                        )
-                except Exception:
-                    pass
+                content = self._parse(message)
+                if content is None:
+                    continue
+                GLib.idle_add(self._accept, content)
+                await self._broadcast(self._clip_message(content), exclude=websocket)
+        except ConnectionClosed:
+            pass
         finally:
             self.clients.discard(websocket)
-            self._notify_connection_change()
+            self._notify()
 
-    def _update_monitor_last_text(self, text):
-        from gi.repository import GLib
-        def _do():
-            if self._clipboard_monitor:
-                self._clipboard_monitor.set_last_text(text)
-            return False
-        GLib.idle_add(_do)
-
-    def _set_gtk_clipboard(self, content):
-        from gi.repository import GLib
-        def _do():
-            try:
-                if self._gtk_display:
-                    self._gtk_display.get_clipboard().set(content)
-            except Exception:
-                pass
-            return False
-        GLib.idle_add(_do)
-
-    def _safe_refresh(self):
+    @staticmethod
+    def _parse(message):
         try:
-            self.on_new_clip()
-        except Exception:
-            pass
+            data = json.loads(message)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("action") != "clip":
+            return None
+        content = data.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return None
+        return content
+
+    @staticmethod
+    def _history():
+        return [
+            {"type": "text", "content": c[2], "preview": c[4], "timestamp": c[5]}
+            for c in get_clips(limit=30)
+            if c[1] == "text" and c[2]
+        ]
+
+    @staticmethod
+    def _clip_message(content):
+        return json.dumps({"action": "clip", "content": content, "preview": content[:80]})
+
+    def _accept(self, content):
+        add_clip("text", content=content, preview=content[:80])
+        if self._monitor:
+            self._monitor.set_text(content)
+        self.on_new_clip()
         return False
 
-    def _notify_connection_change(self):
-        if self.on_connection_change:
-            from gi.repository import GLib
-            count = len(self.clients)
-            GLib.idle_add(self.on_connection_change, count)
+    def _notify(self):
+        count = len(self.clients)
+        for callback in list(self._listeners):
+            GLib.idle_add(callback, count)
 
     async def _broadcast(self, message, exclude=None):
         for client in list(self.clients):
-            if client != exclude:
-                try:
-                    await client.send(message)
-                except Exception:
-                    self.clients.discard(client)
+            if client is exclude:
+                continue
+            try:
+                await client.send(message)
+            except Exception:
+                self.clients.discard(client)
 
     def broadcast_from_pc(self, content):
         if self.loop and self.clients:
-            msg = json.dumps({"action": "clip", "content": content, "preview": content[:80]})
-            asyncio.run_coroutine_threadsafe(self._broadcast(msg), self.loop)
-
-    async def _serve_http(self):
-        import http.server
-        import socketserver
-        from clipvault.phone_ui import PHONE_HTML
-
-        port = self.port + 1
-        html = PHONE_HTML.replace("{{WS_PORT}}", str(self.port))
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.end_headers()
-                self.wfile.write(html.encode())
-            def log_message(self, *a):
-                pass
-
-        def run():
-            with socketserver.TCPServer(("0.0.0.0", port), Handler) as httpd:
-                httpd.serve_forever()
-
-        await asyncio.to_thread(run)
+            asyncio.run_coroutine_threadsafe(self._broadcast(self._clip_message(content)), self.loop)

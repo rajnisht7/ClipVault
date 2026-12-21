@@ -13,13 +13,20 @@ class ClipVaultApp(Adw.Application):
             application_id="io.github.rajnisht7.ClipVault",
             flags=Gio.ApplicationFlags.DEFAULT_FLAGS
         )
+        self.win = None
         self.connect("activate", self.on_activate)
+        self.connect("shutdown", self.on_shutdown)
 
     def on_activate(self, app):
-        init_db()
-        self.win = ClipVaultWindow(application=app)
-        self.win.start_monitor(self.win.get_display())
+        if self.win is None:
+            init_db()
+            self.win = ClipVaultWindow(application=app)
+            self.win.start_monitor(self.win.get_display())
         self.win.present()
+
+    def on_shutdown(self, app):
+        if self.win:
+            self.win.monitor.stop()
 
 
 def main():

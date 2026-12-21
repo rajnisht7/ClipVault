@@ -9,10 +9,17 @@ def get_storage_dir():
     )
 
 DB_PATH = os.path.join(get_storage_dir(), "history.db")
+IMAGE_DIR = os.path.join(get_storage_dir(), "images")
+
+
+def connect():
+    return sqlite3.connect(DB_PATH, timeout=10)
+
 
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect()
+    conn.execute("PRAGMA journal_mode=WAL")
     c = conn.cursor()
     c.execute('''
         CREATE TABLE IF NOT EXISTS clips (
@@ -29,7 +36,7 @@ def init_db():
     conn.close()
 
 def add_clip(clip_type, content=None, image_path=None, preview=None):
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect()
     c = conn.cursor()
     # Avoid duplicate consecutive entries
     c.execute("SELECT content, image_path FROM clips ORDER BY id DESC LIMIT 1")
@@ -50,12 +57,15 @@ def add_clip(clip_type, content=None, image_path=None, preview=None):
     conn.close()
 
 def get_clips(search="", limit=200):
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect()
     c = conn.cursor()
     if search:
+        pattern = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         c.execute(
-            "SELECT id, type, content, image_path, preview, timestamp, pinned FROM clips WHERE preview LIKE ? ORDER BY pinned DESC, id DESC LIMIT ?",
-            (f"%{search}%", limit)
+            "SELECT id, type, content, image_path, preview, timestamp, pinned FROM clips "
+            "WHERE content LIKE ? ESCAPE '\\' OR preview LIKE ? ESCAPE '\\' "
+            "ORDER BY pinned DESC, id DESC LIMIT ?",
+            (pattern, pattern, limit)
         )
     else:
         c.execute(
@@ -67,22 +77,36 @@ def get_clips(search="", limit=200):
     return rows
 
 def toggle_pin(clip_id):
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect()
     c = conn.cursor()
     c.execute("UPDATE clips SET pinned = 1 - pinned WHERE id = ?", (clip_id,))
     conn.commit()
     conn.close()
 
+def _remove_unused_images(conn, paths):
+    for path in set(p for p in paths if p):
+        in_use = conn.execute("SELECT 1 FROM clips WHERE image_path = ? LIMIT 1", (path,)).fetchone()
+        if in_use or os.path.dirname(os.path.abspath(path)) != os.path.abspath(IMAGE_DIR):
+            continue
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
 def delete_clip(clip_id):
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect()
     c = conn.cursor()
+    paths = [r[0] for r in c.execute("SELECT image_path FROM clips WHERE id = ?", (clip_id,))]
     c.execute("DELETE FROM clips WHERE id = ?", (clip_id,))
     conn.commit()
+    _remove_unused_images(conn, paths)
     conn.close()
 
 def clear_all():
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect()
     c = conn.cursor()
+    paths = [r[0] for r in c.execute("SELECT image_path FROM clips WHERE pinned = 0")]
     c.execute("DELETE FROM clips WHERE pinned = 0")
     conn.commit()
+    _remove_unused_images(conn, paths)
     conn.close()

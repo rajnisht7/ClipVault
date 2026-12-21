@@ -4,11 +4,11 @@ setup(
     name="clipvault",
     version="1.1.0",
     description="A modern clipboard history manager for Linux with phone sync",
-    author="Your Name",
+    author="Rajnish Tiwari",
     license="GPL-3.0-or-later",
     packages=find_packages(),
     install_requires=[
-        "websockets>=12.0",
+        "websockets>=13.0",
         "qrcode[pil]>=7.4",
     ],
     entry_points={

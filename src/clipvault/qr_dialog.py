@@ -7,11 +7,13 @@ import os
 
 
 class QRDialog(Adw.Dialog):
-    def __init__(self, phone_url, ws_url, sync_server):
+    def __init__(self, sync_server):
         super().__init__()
         self.set_title("Connect Phone")
-        self.set_content_width(320)
+        self.set_content_width(360)
         self.sync_server = sync_server
+        urls = sync_server.phone_urls()
+        phone_url = urls[0]
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         box.set_margin_top(24)
@@ -31,24 +33,45 @@ class QRDialog(Adw.Dialog):
         qr_image = self._generate_qr_widget(phone_url)
         box.append(qr_image)
 
-        url_row = Adw.ActionRow()
-        url_row.set_title(phone_url)
-        url_row.set_subtitle("Or open this URL manually")
-        copy_btn = Gtk.Button(label="Copy")
-        copy_btn.set_valign(Gtk.Align.CENTER)
-        copy_btn.add_css_class("pill")
-        copy_btn.connect("clicked", self._on_copy_url, phone_url)
-        url_row.add_suffix(copy_btn)
-        box.append(url_row)
+        url_list = Gtk.ListBox()
+        url_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        url_list.add_css_class("boxed-list")
+        box.append(url_list)
+        for i, url in enumerate(urls):
+            url_row = Adw.ActionRow()
+            url_row.set_title(GLib.markup_escape_text(url.split("/?")[0]))
+            url_row.set_subtitle("Or open this link on your phone" if i == 0 else "Another network on this PC")
+            copy_btn = Gtk.Button(label="Copy")
+            copy_btn.set_valign(Gtk.Align.CENTER)
+            copy_btn.add_css_class("pill")
+            copy_btn.connect("clicked", self._on_copy_url, url)
+            url_row.add_suffix(copy_btn)
+            url_list.append(url_row)
 
-        # ✅ Live status label — updated by SyncServer callback
         self.status_label = Gtk.Label()
         self.status_label.add_css_class("dim-label")
         box.append(self.status_label)
-        self._update_status(sync_server.get_connected_count())
 
-        # Register callback so status auto-updates when phone connects/disconnects
-        self.sync_server.on_connection_change = self._update_status
+        self.hint = Gtk.Label()
+        self.hint.set_wrap(True)
+        self.hint.set_justify(Gtk.Justification.CENTER)
+        self.hint.add_css_class("caption")
+        self.hint.add_css_class("dim-label")
+        self.hint.set_selectable(True)
+        self.hint.set_visible(False)
+        port = sync_server.port
+        self.hint.set_label(
+            "Phone can't connect? Both devices must be on the same Wi-Fi, and guest networks often block "
+            f"devices from reaching each other. Your firewall may also block port {port}:\n"
+            f"Fedora: sudo firewall-cmd --add-port={port}/tcp\n"
+            f"Ubuntu: sudo ufw allow {port}/tcp"
+        )
+        box.append(self.hint)
+
+        self._update_status(sync_server.get_connected_count())
+        self.sync_server.add_listener(self._update_status)
+        self._hint_timer = GLib.timeout_add_seconds(15, self._show_hint)
+        self.connect("closed", self._on_closed)
 
         close_btn = Gtk.Button(label="Done")
         close_btn.add_css_class("pill")
@@ -61,9 +84,22 @@ class QRDialog(Adw.Dialog):
     def _update_status(self, count):
         if count > 0:
             self.status_label.set_label(f"🟢 {count} phone(s) connected")
+            self.hint.set_visible(False)
         else:
             self.status_label.set_label("🔴 No phone connected")
-        return False  # for GLib.idle_add compatibility
+        return False
+
+    def _show_hint(self):
+        self._hint_timer = 0
+        if self.sync_server.get_connected_count() == 0:
+            self.hint.set_visible(True)
+        return False
+
+    def _on_closed(self, dialog):
+        self.sync_server.remove_listener(self._update_status)
+        if self._hint_timer:
+            GLib.source_remove(self._hint_timer)
+            self._hint_timer = 0
 
     def _generate_qr_widget(self, url):
         try:
@@ -96,6 +132,4 @@ class QRDialog(Adw.Dialog):
             display.get_clipboard().set(url)
 
     def _on_close(self, btn):
-        # Restore the original on_connection_change when dialog closes
-        self.sync_server.on_connection_change = None
         self.close()
