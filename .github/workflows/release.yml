@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build from this tag
+        run: |
+          python3 - <<'PY'
+          import re
+          src = "flatpak/io.github.rajnisht7.ClipVault.yml"
+          text = open(src).read()
+          text = re.sub(r"      - type: git\n(        .*\n)+", "      - type: dir\n        path: ..\n", text)
+          open("flatpak/ci.yml", "w").write(text)
+          PY
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: ClipVault-${{ github.ref_name }}.flatpak
+          manifest-path: flatpak/ci.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+          upload-artifact: true
+
+  release:
+    needs: bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY' > notes.md
+          import re
+          version = "${{ github.ref_name }}".lstrip("v")
+          xml = open("flatpak/io.github.rajnisht7.ClipVault.metainfo.xml").read()
+          block = re.search(r'<release version="%s".*?</release>' % re.escape(version), xml, re.S)
+          if block:
+              print(re.search(r"<p>(.*?)</p>", block.group(0), re.S).group(1).strip() + "\n")
+              for item in re.findall(r"<li>(.*?)</li>", block.group(0), re.S):
+                  print("- " + item.strip())
+          print("\nInstall the bundle with:\n\n    flatpak install --user ClipVault-${{ github.ref_name }}.flatpak")
+          PY
+          gh release create "${{ github.ref_name }}" dist/*.flatpak \
+            --title "ClipVault ${{ github.ref_name }}" --notes-file notes.md --verify-tag

@@ -65,6 +65,18 @@
 
 
   <releases>
+    <release version="1.4.0" date="2026-12-21">
+      <description>
+        <p>Safer phone sync, images, and background capture.</p>
+        <ul>
+          <li>Phone sync needs the code in the QR code and uses a single port</li>
+          <li>Copied images are saved and shared with your phone, both ways</li>
+          <li>Copies are saved in the background on desktops with clipboard data-control</li>
+          <li>Search covers the full text of every clip</li>
+          <li>Password manager secrets are not saved</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-03-06">
       <description>
         <p>Initial release of ClipVault.</p>

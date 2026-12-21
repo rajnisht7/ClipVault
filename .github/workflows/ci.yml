@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi python3-venv gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 \
+            dbus dbus-x11 sway weston xvfb xclip wl-clipboard
+
+      - name: Install Python packages
+        run: |
+          python3 -m venv --system-site-packages .venv
+          .venv/bin/pip install "websockets>=13" "qrcode[pil]"
+
+      - name: Core tests
+        run: .venv/bin/python tests/test_core.py
+
+      - name: GUI tests (Sway, background capture)
+        run: PYTHON=$PWD/.venv/bin/python tests/run_gui.sh sway
+
+      - name: GUI tests (X11)
+        run: PYTHON=$PWD/.venv/bin/python tests/run_gui.sh x11
+
+      - name: GUI tests (Weston, focus-only capture)
+        run: PYTHON=$PWD/.venv/bin/python tests/run_gui.sh weston
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build from this commit
+        run: |
+          python3 - <<'PY'
+          import re
+          src = "flatpak/io.github.rajnisht7.ClipVault.yml"
+          text = open(src).read()
+          text = re.sub(r"      - type: git\n(        .*\n)+", "      - type: dir\n        path: ..\n", text)
+          open("flatpak/ci.yml", "w").write(text)
+          PY
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: ClipVault.flatpak
+          manifest-path: flatpak/ci.yml
+          cache-key: flatpak-builder-${{ github.sha }}

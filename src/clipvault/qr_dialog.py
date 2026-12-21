@@ -79,7 +79,11 @@ class QRDialog(Adw.Dialog):
         close_btn.connect("clicked", self._on_close)
         box.append(close_btn)
 
-        self.set_child(box)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_child(box)
+        self.set_child(scroller)
 
     def _update_status(self, count):
         if count > 0:

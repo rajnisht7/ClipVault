@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="clipvault",
-    version="1.1.0",
+    version="1.4.0",
     description="A modern clipboard history manager for Linux with phone sync",
     author="Rajnish Tiwari",
     license="GPL-3.0-or-later",
