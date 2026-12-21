@@ -8,7 +8,6 @@ import stat
 import sys
 import tempfile
 import threading
-import time
 import urllib.error
 import urllib.request
 
@@ -91,7 +90,6 @@ jpeg_path = os.path.join(FIXTURES, "dot.jpg")
 jp = clipboard.save_image(open(jpeg_path, "rb").read())
 check(jp is not None and open(jp, "rb").read(8) == b"\x89PNG\r\n\x1a\n", "JPEG stored as PNG")
 check(clipboard.save_image(b"") is None and clipboard.save_image(b"garbage") is None and clipboard.save_image(None) is None, "bad image data rejected")
-from gi.repository import GdkPixbuf
 pb = clipboard.decode_image(png)
 ok, rgba_png = pb.add_alpha(False, 0, 0, 0).save_to_bufferv("png", ["compression"], ["9"])
 check(bytes(rgba_png) != png and clipboard.save_image(bytes(rgba_png)) == clipboard.save_image(png), "same pixels, different PNG encoding: one image")

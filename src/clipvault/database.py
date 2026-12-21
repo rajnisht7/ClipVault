@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime
 
 
@@ -18,9 +18,8 @@ COLUMNS = "id, type, content, image_path, preview, timestamp, pinned"
 
 @contextmanager
 def connect():
-    with closing(sqlite3.connect(DB_PATH, timeout=10)) as conn:
-        with conn:
-            yield conn
+    with closing(sqlite3.connect(DB_PATH, timeout=10)) as conn, conn:
+        yield conn
 
 
 def init_db():
@@ -75,15 +74,13 @@ def toggle_pin(clip_id):
 
 
 def _remove_unused_images(conn, paths):
-    for path in set(p for p in paths if p):
+    for path in {p for p in paths if p}:
         in_use = conn.execute("SELECT 1 FROM clips WHERE image_path = ? LIMIT 1", (path,)).fetchone()
         if in_use or os.path.dirname(os.path.abspath(path)) != os.path.abspath(IMAGE_DIR):
             continue
         for file in (path, os.path.join(IMAGE_DIR, "thumbs", os.path.basename(path))):
-            try:
+            with suppress(FileNotFoundError):
                 os.remove(file)
-            except FileNotFoundError:
-                pass
 
 
 def delete_clip(clip_id):

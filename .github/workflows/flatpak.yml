@@ -34,6 +34,12 @@ jobs:
           cache-key: flatpak-builder-${{ github.sha }}
           mirror-screenshots-url: https://dl.flathub.org/media
 
+      - name: Smoke test inside the sandbox
+        run: |
+          flatpak-builder --run flatpak_app flatpak/ci.yml python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Adw; import clipvault, clipvault.main, clipvault.sync_server, clipvault.qr_dialog, qrcode, PIL, websockets; print('ClipVault', clipvault.__version__, '| websockets', websockets.__version__, '| Pillow', PIL.__version__, '| libadwaita', Adw.get_major_version(), Adw.get_minor_version())"
+          flatpak-builder --run flatpak_app flatpak/ci.yml wl-paste --version
+          flatpak-builder --run flatpak_app flatpak/ci.yml sh -c 'test -x /app/bin/clipvault && test -f /app/share/icons/hicolor/512x512/apps/io.github.rajnisht7.ClipVault.png && test -f /app/share/metainfo/io.github.rajnisht7.ClipVault.metainfo.xml && echo installed files ok'
+
       - name: Install the Flathub linter
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo

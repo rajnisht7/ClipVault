@@ -15,7 +15,7 @@ FIXTURES = tempfile.mkdtemp(prefix="cvfix-")
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import GLib, Gtk, Adw
+from gi.repository import GLib, Adw
 from websockets.asyncio.client import connect
 
 from clipvault import database
