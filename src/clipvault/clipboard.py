@@ -1,6 +1,8 @@
+import ctypes
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -13,6 +15,13 @@ from clipvault.database import IMAGE_DIR, add_clip
 
 SECRET_HINT = "x-kde-passwordManagerHint"
 TEXT_MIMES = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING")
+
+
+def stop_with_parent():
+    try:
+        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+    except (OSError, AttributeError):
+        pass
 
 
 def decode_image(data):
@@ -171,6 +180,7 @@ class ClipboardMonitor:
             self._watcher = subprocess.Popen(
                 [self._wl_paste, "--watch", "echo", "changed"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                preexec_fn=stop_with_parent,
             )
         except OSError:
             self._watcher = None
